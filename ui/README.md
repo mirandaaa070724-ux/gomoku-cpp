@@ -1,5 +1,8 @@
 # MFC client
 
+See [B's UI handoff](../docs/队友B界面交付说明.md) for the implemented
+features, remaining two-computer tests, and division of work.
+
 Open `GomokuUI.vcxproj` in Visual Studio 2022 and build `Debug|x64` or
 `Release|x64`. Install the **C++ MFC for latest v143 build tools (x86 & x64)**
 individual component if Visual Studio reports MSB8041.
@@ -16,3 +19,11 @@ host's IPv4 address on a mutually reachable LAN. TCP port is 45678.
 The interface polls `Session` every 40 ms. All game and network decisions
 remain in `core`; the board never writes to `Game` directly. Replay copies
 the move list after the game and does not change the live board.
+
+The native MFC presentation is drawn with GDI: a pastel blue play area,
+soft lavender control rail, and a warm board. Owner-drawn buttons use
+blue, green, and pink tones with outlines, depth, hover lightening, and
+pressed displacement. Layout and fonts respond to window resizing; the
+board has no fixed maximum size. The coral dot marks the latest move in
+both live play and replay. The board redraws when its position changes,
+while the countdown and connection labels can update independently.

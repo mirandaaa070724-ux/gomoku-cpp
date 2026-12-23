@@ -13,9 +13,55 @@ enum : UINT {
 };
 constexpr UINT_PTR PollTimer = 1;
 constexpr UINT_PTR ReplayTimer = 2;
-constexpr COLORREF Ink = RGB(38, 47, 48);
-constexpr COLORREF Board = RGB(226, 193, 139);
-constexpr COLORREF Line = RGB(117, 88, 57);
+constexpr COLORREF Paper = RGB(225, 235, 250);
+constexpr COLORREF Rail = RGB(246, 242, 250);
+constexpr COLORREF White = RGB(255, 253, 250);
+constexpr COLORREF Ink = RGB(68, 53, 65);
+constexpr COLORREF Muted = RGB(112, 101, 119);
+constexpr COLORREF Border = RGB(180, 171, 190);
+constexpr COLORREF Board = RGB(255, 240, 201);
+constexpr COLORREF Line = RGB(151, 112, 101);
+
+COLORREF Blend(COLORREF from, COLORREF to, int percent) {
+    const int keep = 100 - percent;
+    return RGB((GetRValue(from) * keep + GetRValue(to) * percent) / 100,
+        (GetGValue(from) * keep + GetGValue(to) * percent) / 100,
+        (GetBValue(from) * keep + GetBValue(to) * percent) / 100);
+}
+
+void Rounded(CDC& dc, CRect rect, COLORREF fill, COLORREF outline,
+    int radius, int penWidth = 1) {
+    CBrush brush(fill);
+    CPen pen(PS_SOLID, penWidth, outline);
+    CBrush* oldBrush = dc.SelectObject(&brush);
+    CPen* oldPen = dc.SelectObject(&pen);
+    dc.RoundRect(rect, CPoint(radius, radius));
+    dc.SelectObject(oldPen);
+    dc.SelectObject(oldBrush);
+}
+
+void Text(CDC& dc, const CString& value, CRect rect, CFont& font,
+    COLORREF color, UINT format = DT_LEFT | DT_VCENTER | DT_SINGLELINE) {
+    CFont* old = dc.SelectObject(&font);
+    dc.SetTextColor(color);
+    dc.SetBkMode(TRANSPARENT);
+    dc.DrawText(value, rect, format);
+    dc.SelectObject(old);
+}
+
+void Rule(CDC& dc, int x, int y, int width) {
+    dc.FillSolidRect(x, y, width, 2, RGB(205, 190, 203));
+}
+
+void SetTextIfChanged(CWnd& control, const CString& text) {
+    CString current;
+    control.GetWindowText(current);
+    if (current != text) control.SetWindowText(text);
+}
+
+void EnableIfChanged(CWnd& control, bool enabled) {
+    if (!!control.IsWindowEnabled() != enabled) control.EnableWindow(enabled);
+}
 
 CString Side(Stone side) {
     switch (side) {
@@ -26,6 +72,82 @@ CString Side(Stone side) {
 }
 }
 
+BEGIN_MESSAGE_MAP(IslandButton, CButton)
+    ON_WM_MOUSEMOVE()
+    ON_WM_MOUSELEAVE()
+END_MESSAGE_MAP()
+
+void IslandButton::OnMouseMove(UINT flags, CPoint point) {
+    if (!hot_) {
+        hot_ = true;
+        TRACKMOUSEEVENT track{ sizeof(track), TME_LEAVE, m_hWnd, 0 };
+        TrackMouseEvent(&track);
+        Invalidate(FALSE);
+    }
+    CButton::OnMouseMove(flags, point);
+}
+
+void IslandButton::OnMouseLeave() {
+    hot_ = false;
+    Invalidate(FALSE);
+    CButton::OnMouseLeave();
+}
+
+void IslandButton::DrawItem(LPDRAWITEMSTRUCT item) {
+    CDC dc;
+    dc.Attach(item->hDC);
+    CRect rect(item->rcItem);
+    const bool enabled = (item->itemState & ODS_DISABLED) == 0;
+    const bool pressed = (item->itemState & ODS_SELECTED) != 0;
+    dc.FillSolidRect(rect, Rail);
+    COLORREF fill = White, edge = Ink, shadow = RGB(171, 151, 174);
+    switch (tone_) {
+    case Tone::Primary:
+        fill = RGB(163, 197, 246); shadow = RGB(95, 131, 192);
+        break;
+    case Tone::Gentle:
+        fill = RGB(185, 226, 188); shadow = RGB(110, 169, 128); break;
+    case Tone::Danger:
+        fill = RGB(250, 179, 193); shadow = RGB(197, 112, 145); break;
+    default: break;
+    }
+    if (!enabled) {
+        fill = Blend(fill, Rail, 38);
+        edge = RGB(152, 139, 155);
+        shadow = Blend(shadow, Rail, 40);
+    } else if (hot_ && !pressed) {
+        fill = Blend(fill, White, 24);
+    }
+    const int depth = (std::max)(3, rect.Height() / 8);
+    CRect base(rect);
+    base.DeflateRect(2, 2);
+    base.top += depth;
+    Rounded(dc, base, shadow, edge, 19, 3);
+    CRect body(base);
+    body.OffsetRect(0, pressed ? -1 : -depth);
+    Rounded(dc, body, fill, edge, 19, 3);
+    if (enabled) {
+        CRect shine(body);
+        shine.DeflateRect(10, 5);
+        shine.bottom = shine.top + 2;
+        Rounded(dc, shine, Blend(fill, White, 60),
+            Blend(fill, White, 60), 3);
+    }
+    CString label;
+    GetWindowText(label);
+    CFont* oldFont = dc.SelectObject(GetFont());
+    dc.SetBkMode(TRANSPARENT);
+    dc.SetTextColor(enabled ? Ink : RGB(112, 101, 119));
+    dc.DrawText(label, body, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    dc.SelectObject(oldFont);
+    if (item->itemState & ODS_FOCUS) {
+        CRect focus(body);
+        focus.DeflateRect(5, 5);
+        dc.DrawFocusRect(focus);
+    }
+    dc.Detach();
+}
+
 BEGIN_MESSAGE_MAP(MainWindow, CFrameWnd)
     ON_WM_CREATE()
     ON_WM_DESTROY()
@@ -33,21 +155,24 @@ BEGIN_MESSAGE_MAP(MainWindow, CFrameWnd)
     ON_WM_PAINT()
     ON_WM_LBUTTONUP()
     ON_WM_TIMER()
+    ON_WM_CTLCOLOR()
     ON_WM_GETMINMAXINFO()
     ON_CONTROL_RANGE(BN_CLICKED, Host, Play, &MainWindow::OnCommandButton)
 END_MESSAGE_MAP()
 
 MainWindow::MainWindow() {
-    Create(nullptr, L"联机五子棋", WS_OVERLAPPEDWINDOW,
-        CRect(80, 60, 1130, 820));
+    Create(nullptr, L"五子棋 · 联机对弈", WS_OVERLAPPEDWINDOW,
+        CRect(80, 60, 1240, 900));
 }
 
 int MainWindow::OnCreate(LPCREATESTRUCT createStruct) {
     if (CFrameWnd::OnCreate(createStruct) == -1) return -1;
     CRect empty(0, 0, 0, 0);
     const DWORD label = WS_CHILD | WS_VISIBLE | SS_LEFT;
-    const DWORD button = WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON;
-    uiFont_.CreatePointFont(100, L"Microsoft YaHei UI");
+    const DWORD button = WS_CHILD | WS_VISIBLE | BS_OWNERDRAW;
+    backgroundBrush_.CreateSolidBrush(Paper);
+    railBrush_.CreateSolidBrush(Rail);
+    inputBrush_.CreateSolidBrush(White);
     status_.Create(L"", label, empty, this);
     connection_.Create(L"", label, empty, this);
     timer_.Create(L"", label, empty, this);
@@ -73,13 +198,6 @@ int MainWindow::OnCreate(LPCREATESTRUCT createStruct) {
     previous_.Create(L"上一步", button, empty, this, Previous);
     next_.Create(L"下一步", button, empty, this, Next);
     play_.Create(L"自动播放", button, empty, this, Play);
-    CWnd* controls[] = { &status_, &connection_, &timer_,
-        &request_, &address_, &chatHistory_, &chatInput_, &host_, &join_,
-        &leave_, &start_, &undo_, &draw_, &resign_, &accept_, &decline_,
-        &sendChat_, &replayToggle_, &previous_, &next_, &play_ };
-    for (CWnd* control : controls) {
-        control->SetFont(&uiFont_);
-    }
     SetTimer(PollTimer, 40, nullptr);
     Layout();
     Refresh();
@@ -99,50 +217,73 @@ void MainWindow::OnSize(UINT type, int width, int height) {
 }
 
 void MainWindow::OnGetMinMaxInfo(MINMAXINFO* info) {
-    info->ptMinTrackSize.x = 850;
-    info->ptMinTrackSize.y = 720;
+    info->ptMinTrackSize.x = 950;
+    info->ptMinTrackSize.y = 780;
     CFrameWnd::OnGetMinMaxInfo(info);
+}
+
+void MainWindow::UpdateFonts(int scale) {
+    if (fontScale_ == scale) return;
+    fontScale_ = scale;
+    if (uiFont_.GetSafeHandle()) uiFont_.DeleteObject();
+    if (titleFont_.GetSafeHandle()) titleFont_.DeleteObject();
+    if (headingFont_.GetSafeHandle()) headingFont_.DeleteObject();
+    uiFont_.CreatePointFont(105 * scale / 100, L"Microsoft YaHei UI");
+    titleFont_.CreatePointFont(225 * scale / 100, L"Microsoft YaHei UI");
+    headingFont_.CreatePointFont(120 * scale / 100, L"Microsoft YaHei UI");
+    CWnd* controls[] = { &status_, &connection_, &timer_,
+        &request_, &address_, &chatHistory_, &chatInput_, &host_, &join_,
+        &leave_, &start_, &undo_, &draw_, &resign_, &accept_, &decline_,
+        &sendChat_, &replayToggle_, &previous_, &next_, &play_ };
+    for (CWnd* control : controls) control->SetFont(&uiFont_, FALSE);
+    timer_.SetFont(&headingFont_, FALSE);
 }
 
 void MainWindow::Layout() {
     CRect client;
     GetClientRect(&client);
     const int w = client.Width(), h = client.Height();
-    const int side = 300, margin = 22;
-    const int x = (std::max)(margin + 350, w - side - margin);
+    const int scale = (std::max)(90, (std::min)({ 135, w * 100 / 1100,
+        h * 100 / 760 }));
+    layoutScale_ = scale;
+    UpdateFonts(scale);
+    auto s = [scale](int value) { return value * scale / 100; };
+    const int side = s(400), margin = s(24);
+    const int x = w - side - margin;
+    sidebarX_ = x;
     const CRect old = boardArea_;
-    boardArea_.SetRect(margin, 58, x - 18, h - 68);
-    const int usable = (std::max)(280,
-        (std::min)(boardArea_.Width(), boardArea_.Height()) - 48);
-    gap_ = (std::max)(20, (std::min)(43, usable / (Size - 1)));
+    const int boardSize = (std::min)(x - margin - s(38), h - s(155));
+    const int boardX = margin + (x - margin - s(28) - boardSize) / 2;
+    const int boardY = s(88) + (h - s(150) - boardSize) / 2;
+    boardArea_.SetRect(boardX, boardY, boardX + boardSize, boardY + boardSize);
+    gap_ = (boardSize - s(60)) / (Size - 1);
     boardOrigin_ = CPoint(boardArea_.left + (boardArea_.Width() - gap_ * 14) / 2,
         boardArea_.top + (boardArea_.Height() - gap_ * 14) / 2);
-    const int sw = (std::max)(230, w - x - margin);
-    connection_.MoveWindow(margin, 18, x - margin - 18, 26);
-    status_.MoveWindow(margin, h - 46, x - margin - 18, 26);
-    timer_.MoveWindow(x, 18, sw, 32);
-    address_.MoveWindow(x, 66, sw, 30);
-    const int third = (sw - 16) / 3;
-    host_.MoveWindow(x, 104, third, 32);
-    join_.MoveWindow(x + third + 8, 104, third, 32);
-    leave_.MoveWindow(x + 2 * (third + 8), 104, third, 32);
-    start_.MoveWindow(x, 150, sw, 34);
-    undo_.MoveWindow(x, 194, third, 32);
-    draw_.MoveWindow(x + third + 8, 194, third, 32);
-    resign_.MoveWindow(x + 2 * (third + 8), 194, third, 32);
-    request_.MoveWindow(x, 240, sw, 26);
-    accept_.MoveWindow(x, 274, (sw - 8) / 2, 32);
-    decline_.MoveWindow(x + (sw + 8) / 2, 274, (sw - 8) / 2, 32);
-    replayToggle_.MoveWindow(x, 322, sw, 32);
-    previous_.MoveWindow(x, 362, third, 32);
-    play_.MoveWindow(x + third + 8, 362, third, 32);
-    next_.MoveWindow(x + 2 * (third + 8), 362, third, 32);
-    const int chatTop = 420;
-    chatHistory_.MoveWindow(x, chatTop, sw, (std::max)(60, h - chatTop - 86));
-    chatInput_.MoveWindow(x, h - 52, sw - 78, 30);
-    sendChat_.MoveWindow(x + sw - 70, h - 52, 70, 30);
+    const int sw = side, gap = s(10), third = (sw - 2 * gap) / 3;
+    connection_.MoveWindow(boardX, s(58), boardSize, s(24));
+    status_.MoveWindow(boardX, h - s(42), boardSize, s(28));
+    timer_.MoveWindow(x, s(19), sw, s(42));
+    address_.MoveWindow(x, s(99), sw, s(34));
+    host_.MoveWindow(x, s(141), third, s(40));
+    join_.MoveWindow(x + third + gap, s(141), third, s(40));
+    leave_.MoveWindow(x + 2 * (third + gap), s(141), third, s(40));
+    start_.MoveWindow(x, s(237), sw, s(43));
+    undo_.MoveWindow(x, s(289), third, s(40));
+    draw_.MoveWindow(x + third + gap, s(289), third, s(40));
+    resign_.MoveWindow(x + 2 * (third + gap), s(289), third, s(40));
+    request_.MoveWindow(x, s(341), sw, s(22));
+    accept_.MoveWindow(x, s(367), (sw - gap) / 2, s(38));
+    decline_.MoveWindow(x + (sw + gap) / 2, s(367), (sw - gap) / 2, s(38));
+    replayToggle_.MoveWindow(x, s(458), sw, s(40));
+    previous_.MoveWindow(x, s(507), third, s(40));
+    play_.MoveWindow(x + third + gap, s(507), third, s(40));
+    next_.MoveWindow(x + 2 * (third + gap), s(507), third, s(40));
+    const int chatTop = s(594), chatBottom = h - s(66);
+    chatHistory_.MoveWindow(x, chatTop, sw, (std::max)(s(55), chatBottom - chatTop));
+    chatInput_.MoveWindow(x, h - s(56), sw - s(92), s(38));
+    sendChat_.MoveWindow(x + sw - s(84), h - s(57), s(84), s(41));
     InvalidateRect(old, FALSE);
-    InvalidateRect(boardArea_, FALSE);
+    Invalidate(FALSE);
 }
 
 void MainWindow::OnPaint() {
@@ -154,14 +295,69 @@ void MainWindow::OnPaint() {
     CBitmap bitmap;
     bitmap.CreateCompatibleBitmap(&paint, client.Width(), client.Height());
     CBitmap* oldBitmap = buffer.SelectObject(&bitmap);
-    buffer.FillSolidRect(client, RGB(245, 247, 246));
+    buffer.FillSolidRect(client, Paper);
+    const int scale = layoutScale_;
+    auto s = [scale](int value) { return value * scale / 100; };
+    CRect header(boardArea_.left, s(11), boardArea_.right, s(55));
+    Text(buffer, L"五子棋", header, titleFont_, Ink);
+    const int x = sidebarX_;
+    const int sw = client.right - x - s(24);
+    CRect rail(x - s(15), 0, client.right, client.bottom);
+    buffer.FillSolidRect(rail, Rail);
+    buffer.FillSolidRect(x - s(15), 0, s(2), client.bottom,
+        RGB(219, 208, 222));
+    CRect section(x, s(70), x + sw, s(96));
+    Text(buffer, L"联机房间", section, headingFont_, Ink);
+    Rule(buffer, x, s(194), sw);
+    section.SetRect(x, s(206), x + sw, s(231));
+    Text(buffer, L"本局操作", section, headingFont_, Ink);
+    Rule(buffer, x, s(419), sw);
+    section.SetRect(x, s(428), x + sw, s(453));
+    Text(buffer, L"棋谱回放", section, headingFont_, Ink);
+    Rule(buffer, x, s(560), sw);
+    section.SetRect(x, s(568), x + sw, s(592));
+    Text(buffer, L"对局聊天", section, headingFont_, Ink);
     DrawBoard(buffer, boardArea_);
     paint.BitBlt(0, 0, client.Width(), client.Height(), &buffer, 0, 0, SRCCOPY);
     buffer.SelectObject(oldBitmap);
 }
 
+HBRUSH MainWindow::OnCtlColor(CDC* dc, CWnd* wnd, UINT color) {
+    const HWND handle = wnd->GetSafeHwnd();
+    if (handle == chatHistory_.GetSafeHwnd() ||
+        handle == chatInput_.GetSafeHwnd() ||
+        handle == address_.GetSafeHwnd()) {
+        dc->SetTextColor(Ink);
+        dc->SetBkColor(White);
+        return inputBrush_;
+    }
+    dc->SetTextColor(handle == request_.GetSafeHwnd()
+        ? RGB(165, 83, 105) : (handle == connection_.GetSafeHwnd()
+            ? Muted : Ink));
+    if (color == CTLCOLOR_EDIT) {
+        dc->SetBkColor(White);
+        return inputBrush_;
+    }
+    if (color == CTLCOLOR_STATIC) {
+        const bool onRail = handle == timer_.GetSafeHwnd() ||
+            handle == request_.GetSafeHwnd();
+        dc->SetBkColor(onRail ? Rail : Paper);
+        return onRail ? railBrush_ : backgroundBrush_;
+    }
+    return CFrameWnd::OnCtlColor(dc, wnd, color);
+}
+
 void MainWindow::DrawBoard(CDC& dc, const CRect& area) {
-    dc.FillSolidRect(area, Board);
+    CRect shadow(area);
+    shadow.OffsetRect(0, 5);
+    Rounded(dc, shadow, RGB(170, 163, 187), Ink, 22, 2);
+    Rounded(dc, area, RGB(250, 220, 164), Ink, 22, 2);
+    CRect face(area);
+    face.DeflateRect(7, 7);
+    Rounded(dc, face, Board, RGB(189, 140, 116), 15, 2);
+    CRect inner(face);
+    inner.DeflateRect(5, 5);
+    dc.Draw3dRect(inner, RGB(255, 249, 223), RGB(224, 186, 136));
     CPen grid(PS_SOLID, 1, Line);
     CPen* oldPen = dc.SelectObject(&grid);
     for (int i = 0; i < Size; ++i) {
@@ -171,7 +367,7 @@ void MainWindow::DrawBoard(CDC& dc, const CRect& area) {
         dc.LineTo(boardOrigin_.x + i * gap_, boardOrigin_.y + 14 * gap_);
     }
     dc.SelectObject(oldPen);
-    CBrush marker(Line);
+    CBrush marker(RGB(128, 91, 83));
     CBrush* oldBrush = dc.SelectObject(&marker);
     for (int y : { 3, 7, 11 }) for (int x : { 3, 7, 11 }) {
         int px = boardOrigin_.x + x * gap_, py = boardOrigin_.y + y * gap_;
@@ -183,10 +379,16 @@ void MainWindow::DrawBoard(CDC& dc, const CRect& area) {
     auto drawStone = [&](int x, int y, Stone color) {
         const int px = boardOrigin_.x + x * gap_, py = boardOrigin_.y + y * gap_;
         const int r = gap_ / 2 - 2;
-        CBrush stone(color == Stone::Black ? RGB(33, 40, 42) : RGB(251, 250, 246));
-        CPen edge(PS_SOLID, 1, color == Stone::Black ? Ink : RGB(130, 130, 124));
-        CBrush* previousBrush = dc.SelectObject(&stone);
-        CPen* previousPen = dc.SelectObject(&edge);
+        CBrush shadow(RGB(190, 158, 127));
+        CBrush* previousBrush = dc.SelectObject(&shadow);
+        CPen* previousPen = static_cast<CPen*>(dc.SelectStockObject(NULL_PEN));
+        dc.Ellipse(px - r + 2, py - r + 3, px + r + 3, py + r + 4);
+        dc.SelectObject(previousPen);
+        dc.SelectObject(previousBrush);
+        CBrush stone(color == Stone::Black ? RGB(72, 62, 82) : RGB(255, 253, 247));
+        CPen edge(PS_SOLID, 2, color == Stone::Black ? Ink : RGB(144, 127, 139));
+        previousBrush = dc.SelectObject(&stone);
+        previousPen = dc.SelectObject(&edge);
         dc.Ellipse(px - r, py - r, px + r + 1, py + r + 1);
         dc.SelectObject(previousPen);
         dc.SelectObject(previousBrush);
@@ -200,14 +402,16 @@ void MainWindow::DrawBoard(CDC& dc, const CRect& area) {
             if (color != Stone::Empty) drawStone(x, y, color);
         }
     }
-    if (inReplay_ && replayStep_ > 0) {
-        const Move& move = replay_[replayStep_ - 1];
-        CBrush* previous = static_cast<CBrush*>(dc.SelectStockObject(NULL_BRUSH));
-        CPen ring(PS_SOLID, 2, RGB(195, 77, 51));
-        CPen* previousPen = dc.SelectObject(&ring);
-        const int px = boardOrigin_.x + move.x * gap_;
-        const int py = boardOrigin_.y + move.y * gap_;
-        dc.Ellipse(px - 6, py - 6, px + 7, py + 7);
+    const Move* last = nullptr;
+    if (inReplay_ && replayStep_ > 0) last = &replay_[replayStep_ - 1];
+    else if (!inReplay_ && !game.moves.empty()) last = &game.moves.back();
+    if (last) {
+        CBrush dot(RGB(232, 110, 85));
+        CBrush* previous = dc.SelectObject(&dot);
+        CPen* previousPen = static_cast<CPen*>(dc.SelectStockObject(NULL_PEN));
+        const int px = boardOrigin_.x + last->x * gap_;
+        const int py = boardOrigin_.y + last->y * gap_;
+        dc.Ellipse(px - 3, py - 3, px + 4, py + 4);
         dc.SelectObject(previousPen);
         dc.SelectObject(previous);
     }
@@ -294,7 +498,7 @@ void MainWindow::Refresh() {
             static_cast<LPCWSTR>(FromUtf8(net_.peer())));
         break;
     }
-    connection_.SetWindowText(connection);
+    SetTextIfChanged(connection_, connection);
     CString timer;
     if (game.phase == Phase::Playing) {
         timer.Format(L"%s落子  ·  %02d 秒", static_cast<LPCWSTR>(Side(game.turn)),
@@ -302,7 +506,7 @@ void MainWindow::Refresh() {
     } else {
         timer = L"联机五子棋";
     }
-    timer_.SetWindowText(timer);
+    SetTextIfChanged(timer_, timer);
     const CString status = StatusText();
     if (status != lastStatus_) {
         status_.SetWindowText(status);
@@ -312,31 +516,37 @@ void MainWindow::Refresh() {
     const bool playing = connected && game.phase == Phase::Playing;
     const bool incoming = playing && game.pending != Request::None &&
         game.requester != net_.me();
-    host_.EnableWindow(net_.link() == Link::Offline);
-    join_.EnableWindow(net_.link() == Link::Offline);
-    address_.EnableWindow(net_.link() == Link::Offline);
-    leave_.EnableWindow(net_.link() != Link::Offline);
-    start_.EnableWindow(connected && net_.me() == Stone::Black &&
+    EnableIfChanged(host_, net_.link() == Link::Offline);
+    EnableIfChanged(join_, net_.link() == Link::Offline);
+    EnableIfChanged(address_, net_.link() == Link::Offline);
+    EnableIfChanged(leave_, net_.link() != Link::Offline);
+    EnableIfChanged(start_, connected && net_.me() == Stone::Black &&
         game.phase != Phase::Playing);
     const bool canUndo = !game.moves.empty() &&
         !(game.moves.size() == 1 && net_.me() == Stone::White);
-    undo_.EnableWindow(playing && game.pending == Request::None && canUndo);
-    draw_.EnableWindow(playing && game.pending == Request::None);
-    resign_.EnableWindow(playing);
-    request_.SetWindowText(incoming ?
+    EnableIfChanged(undo_, playing && game.pending == Request::None && canUndo);
+    EnableIfChanged(draw_, playing && game.pending == Request::None);
+    EnableIfChanged(resign_, playing);
+    SetTextIfChanged(request_, incoming ?
         (game.pending == Request::Undo ? L"对手请求悔棋" : L"对手请求和棋") :
         (game.pending == Request::None ? L"" : L"等待对手答复"));
-    accept_.EnableWindow(incoming);
-    decline_.EnableWindow(incoming);
-    sendChat_.EnableWindow(connected);
-    chatInput_.EnableWindow(connected);
-    replayToggle_.EnableWindow(inReplay_ || (game.phase == Phase::Over &&
+    EnableIfChanged(accept_, incoming);
+    EnableIfChanged(decline_, incoming);
+    EnableIfChanged(sendChat_, connected);
+    EnableIfChanged(chatInput_, connected);
+    EnableIfChanged(replayToggle_, inReplay_ || (game.phase == Phase::Over &&
         !game.moves.empty()));
-    replayToggle_.SetWindowText(inReplay_ ? L"退出回放" : L"查看回放");
-    previous_.EnableWindow(inReplay_ && replayStep_ > 0);
-    next_.EnableWindow(inReplay_ && replayStep_ < replay_.size());
-    play_.EnableWindow(inReplay_ && (autoPlay_ || replayStep_ < replay_.size()));
-    InvalidateRect(boardArea_, FALSE);
+    SetTextIfChanged(replayToggle_, inReplay_ ? L"退出回放" : L"查看回放");
+    EnableIfChanged(previous_, inReplay_ && replayStep_ > 0);
+    EnableIfChanged(next_, inReplay_ && replayStep_ < replay_.size());
+    EnableIfChanged(play_, inReplay_ && (autoPlay_ || replayStep_ < replay_.size()));
+    if (lastBoardMoves_ != game.moves.size() || lastReplayStep_ != replayStep_ ||
+        lastBoardReplay_ != inReplay_) {
+        lastBoardMoves_ = game.moves.size();
+        lastReplayStep_ = replayStep_;
+        lastBoardReplay_ = inReplay_;
+        InvalidateRect(boardArea_, FALSE);
+    }
 }
 
 void MainWindow::AppendMessage(const CString& text) {

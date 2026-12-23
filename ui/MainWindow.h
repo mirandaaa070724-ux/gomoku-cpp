@@ -4,6 +4,20 @@
 #include <vector>
 #include "../core/Session.h"
 
+class IslandButton : public CButton {
+public:
+    enum class Tone { Primary, Neutral, Gentle, Danger };
+    explicit IslandButton(Tone tone = Tone::Neutral) : tone_(tone) {}
+    void DrawItem(LPDRAWITEMSTRUCT item) override;
+
+private:
+    afx_msg void OnMouseMove(UINT flags, CPoint point);
+    afx_msg void OnMouseLeave();
+    DECLARE_MESSAGE_MAP()
+    Tone tone_;
+    bool hot_ = false;
+};
+
 class MainWindow : public CFrameWnd {
 public:
     MainWindow();
@@ -15,12 +29,14 @@ protected:
     afx_msg void OnPaint();
     afx_msg void OnLButtonUp(UINT flags, CPoint point);
     afx_msg void OnTimer(UINT_PTR id);
+    afx_msg HBRUSH OnCtlColor(CDC* dc, CWnd* wnd, UINT color);
     afx_msg void OnCommandButton(UINT id);
     afx_msg void OnGetMinMaxInfo(MINMAXINFO* info);
     DECLARE_MESSAGE_MAP()
 
 private:
     void Layout();
+    void UpdateFonts(int scale);
     void DrawBoard(CDC& dc, const CRect& area);
     void Refresh();
     void AppendMessage(const CString& text);
@@ -36,12 +52,23 @@ private:
     bool autoPlay_ = false;
     CRect boardArea_;
     CPoint boardOrigin_;
+    int sidebarX_ = 0;
+    int layoutScale_ = 100;
+    int fontScale_ = 0;
     int gap_ = 32;
     int lastRound_ = 0;
+    size_t lastBoardMoves_ = static_cast<size_t>(-1);
+    size_t lastReplayStep_ = static_cast<size_t>(-1);
+    bool lastBoardReplay_ = false;
     gomoku::Phase lastPhase_ = gomoku::Phase::Waiting;
     gomoku::Link lastLink_ = gomoku::Link::Offline;
     CString lastStatus_;
     CFont uiFont_;
+    CFont titleFont_;
+    CFont headingFont_;
+    CBrush backgroundBrush_;
+    CBrush railBrush_;
+    CBrush inputBrush_;
     CStatic status_;
     CStatic connection_;
     CStatic timer_;
@@ -49,18 +76,18 @@ private:
     CEdit address_;
     CEdit chatHistory_;
     CEdit chatInput_;
-    CButton host_;
-    CButton join_;
-    CButton leave_;
-    CButton start_;
-    CButton undo_;
-    CButton draw_;
-    CButton resign_;
-    CButton accept_;
-    CButton decline_;
-    CButton sendChat_;
-    CButton replayToggle_;
-    CButton previous_;
-    CButton next_;
-    CButton play_;
+    IslandButton host_{ IslandButton::Tone::Primary };
+    IslandButton join_{ IslandButton::Tone::Primary };
+    IslandButton leave_;
+    IslandButton start_{ IslandButton::Tone::Primary };
+    IslandButton undo_{ IslandButton::Tone::Gentle };
+    IslandButton draw_;
+    IslandButton resign_{ IslandButton::Tone::Danger };
+    IslandButton accept_{ IslandButton::Tone::Gentle };
+    IslandButton decline_{ IslandButton::Tone::Danger };
+    IslandButton sendChat_{ IslandButton::Tone::Primary };
+    IslandButton replayToggle_{ IslandButton::Tone::Primary };
+    IslandButton previous_;
+    IslandButton next_;
+    IslandButton play_{ IslandButton::Tone::Primary };
 };
