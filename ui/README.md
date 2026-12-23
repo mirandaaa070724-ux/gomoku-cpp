@@ -1,0 +1,18 @@
+# MFC client
+
+Open `GomokuUI.vcxproj` in Visual Studio 2022 and build `Debug|x64` or
+`Release|x64`. Install the **C++ MFC for latest v143 build tools (x86 & x64)**
+individual component if Visual Studio reports MSB8041.
+
+The UI project compiles the existing `core/Game.cpp`, `Protocol.cpp` and
+`Session.cpp` directly. It deliberately excludes `demo/main.cpp` and
+`tests/tests.cpp`. The console application remains buildable from the root
+project and `build.bat`.
+
+Run two GUI instances locally: create a room in the first, join `127.0.0.1`
+in the second, then start from the black side. On two computers, join the
+host's IPv4 address on a mutually reachable LAN. TCP port is 45678.
+
+The interface polls `Session` every 40 ms. All game and network decisions
+remain in `core`; the board never writes to `Game` directly. Replay copies
+the move list after the game and does not change the live board.
