@@ -73,10 +73,11 @@ int MainWindow::OnCreate(LPCREATESTRUCT createStruct) {
     previous_.Create(L"上一步", button, empty, this, Previous);
     next_.Create(L"下一步", button, empty, this, Next);
     play_.Create(L"自动播放", button, empty, this, Play);
-    for (CWnd* control : { static_cast<CWnd*>(&status_), &connection_, &timer_,
+    CWnd* controls[] = { &status_, &connection_, &timer_,
         &request_, &address_, &chatHistory_, &chatInput_, &host_, &join_,
         &leave_, &start_, &undo_, &draw_, &resign_, &accept_, &decline_,
-        &sendChat_, &replayToggle_, &previous_, &next_, &play_ }) {
+        &sendChat_, &replayToggle_, &previous_, &next_, &play_ };
+    for (CWnd* control : controls) {
         control->SetFont(&uiFont_);
     }
     SetTimer(PollTimer, 40, nullptr);
@@ -108,14 +109,15 @@ void MainWindow::Layout() {
     GetClientRect(&client);
     const int w = client.Width(), h = client.Height();
     const int side = 300, margin = 22;
-    const int x = std::max(margin + 350, w - side - margin);
+    const int x = (std::max)(margin + 350, w - side - margin);
     const CRect old = boardArea_;
     boardArea_.SetRect(margin, 58, x - 18, h - 68);
-    const int usable = std::max(280, std::min(boardArea_.Width(), boardArea_.Height()) - 48);
-    gap_ = std::max(20, std::min(43, usable / (Size - 1)));
+    const int usable = (std::max)(280,
+        (std::min)(boardArea_.Width(), boardArea_.Height()) - 48);
+    gap_ = (std::max)(20, (std::min)(43, usable / (Size - 1)));
     boardOrigin_ = CPoint(boardArea_.left + (boardArea_.Width() - gap_ * 14) / 2,
         boardArea_.top + (boardArea_.Height() - gap_ * 14) / 2);
-    const int sw = std::max(230, w - x - margin);
+    const int sw = (std::max)(230, w - x - margin);
     connection_.MoveWindow(margin, 18, x - margin - 18, 26);
     status_.MoveWindow(margin, h - 46, x - margin - 18, 26);
     timer_.MoveWindow(x, 18, sw, 32);
@@ -136,7 +138,7 @@ void MainWindow::Layout() {
     play_.MoveWindow(x + third + 8, 362, third, 32);
     next_.MoveWindow(x + 2 * (third + 8), 362, third, 32);
     const int chatTop = 420;
-    chatHistory_.MoveWindow(x, chatTop, sw, std::max(60, h - chatTop - 86));
+    chatHistory_.MoveWindow(x, chatTop, sw, (std::max)(60, h - chatTop - 86));
     chatInput_.MoveWindow(x, h - 52, sw - 78, 30);
     sendChat_.MoveWindow(x + sw - 70, h - 52, 70, 30);
     InvalidateRect(old, FALSE);

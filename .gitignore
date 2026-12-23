@@ -2,6 +2,9 @@
 /Release/
 /Debug/
 /x64/
+/ui/build/
+/ui/Debug/
+/ui/Release/
 .vs/
 *.user
 *.pdb
