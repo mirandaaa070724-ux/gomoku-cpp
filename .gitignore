@@ -1,0 +1,10 @@
+/build/
+/Release/
+/Debug/
+/x64/
+.vs/
+*.user
+*.pdb
+*.obj
+*.exe
+*.ilk
