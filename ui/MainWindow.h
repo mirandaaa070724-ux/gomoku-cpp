@@ -39,6 +39,7 @@ private:
     void UpdateFonts(int scale);
     void DrawBoard(CDC& dc, const CRect& area);
     void Refresh();
+    void ShowGameResult();
     void AppendMessage(const CString& text);
     void SetReplay(bool enabled);
     CString StatusText() const;
@@ -51,6 +52,10 @@ private:
     bool inReplay_ = false;
     bool autoPlay_ = false;
     CRect boardArea_;
+    bool resultVisible_ = false;
+    ULONGLONG resultUntil_ = 0;
+    CString resultTitle_;
+    CString resultDetail_;
     CPoint boardOrigin_;
     int sidebarX_ = 0;
     int layoutScale_ = 100;

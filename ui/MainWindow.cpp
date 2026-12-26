@@ -228,9 +228,17 @@ void MainWindow::UpdateFonts(int scale) {
     if (uiFont_.GetSafeHandle()) uiFont_.DeleteObject();
     if (titleFont_.GetSafeHandle()) titleFont_.DeleteObject();
     if (headingFont_.GetSafeHandle()) headingFont_.DeleteObject();
-    uiFont_.CreatePointFont(105 * scale / 100, L"Microsoft YaHei UI");
-    titleFont_.CreatePointFont(225 * scale / 100, L"Microsoft YaHei UI");
-    headingFont_.CreatePointFont(120 * scale / 100, L"Microsoft YaHei UI");
+    auto createFont = [scale](CFont& font, int pixels, LONG weight) {
+        LOGFONT spec{};
+        spec.lfHeight = -(std::max)(1, pixels * scale / 100);
+        spec.lfWeight = weight;
+        spec.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(spec.lfFaceName, L"Microsoft YaHei UI");
+        font.CreateFontIndirect(&spec);
+    };
+    createFont(uiFont_, 18, FW_NORMAL);
+    createFont(titleFont_, 38, FW_NORMAL);
+    createFont(headingFont_, 22, FW_NORMAL);
     CWnd* controls[] = { &status_, &connection_, &timer_,
         &request_, &address_, &chatHistory_, &chatInput_, &host_, &join_,
         &leave_, &start_, &undo_, &draw_, &resign_, &accept_, &decline_,
@@ -318,6 +326,23 @@ void MainWindow::OnPaint() {
     section.SetRect(x, s(568), x + sw, s(592));
     Text(buffer, L"对局聊天", section, headingFont_, Ink);
     DrawBoard(buffer, boardArea_);
+    if (resultVisible_) {
+        CRect notice(boardArea_);
+        notice.DeflateRect(s(18), 0);
+        notice.top = notice.bottom - s(104);
+        notice.bottom -= s(16);
+        const bool victory = net_.game().winner == net_.me() &&
+            net_.game().winner != Stone::Empty;
+        const COLORREF fill = victory ? RGB(225, 246, 229) : White;
+        Rounded(buffer, notice, fill, Ink, s(14), 2);
+        CRect line(notice);
+        line.DeflateRect(s(16), 0);
+        line.bottom = line.top + s(43);
+        Text(buffer, resultTitle_, line, headingFont_, Ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        line.top = line.bottom;
+        line.bottom = notice.bottom - s(7);
+        Text(buffer, resultDetail_, line, uiFont_, Muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
     paint.BitBlt(0, 0, client.Width(), client.Height(), &buffer, 0, 0, SRCCOPY);
     buffer.SelectObject(oldBitmap);
 }
@@ -438,6 +463,10 @@ void MainWindow::OnTimer(UINT_PTR id) {
         for (const auto& text : net_.takeMessages()) AppendMessage(FromUtf8(text));
         if (inReplay_ && net_.game().phase == Phase::Playing) SetReplay(false);
         Refresh();
+        if (resultVisible_ && GetTickCount64() >= resultUntil_) {
+            resultVisible_ = false;
+            InvalidateRect(boardArea_, FALSE);
+        }
     } else if (id == ReplayTimer && inReplay_) {
         if (replayStep_ < replay_.size()) {
             ++replayStep_;
@@ -481,10 +510,18 @@ CString MainWindow::StatusText() const {
 
 void MainWindow::Refresh() {
     const Game& game = net_.game();
+    const bool finished = lastPhase_ == Phase::Playing &&
+        game.phase == Phase::Over;
     if (game.round != lastRound_ || game.phase != lastPhase_) {
         lastRound_ = game.round;
         lastPhase_ = game.phase;
-        if (game.phase == Phase::Playing && inReplay_) SetReplay(false);
+        if (game.phase == Phase::Playing) {
+            if (resultVisible_) {
+                resultVisible_ = false;
+                InvalidateRect(boardArea_, FALSE);
+            }
+            if (inReplay_) SetReplay(false);
+        }
     }
     if (net_.link() != lastLink_) lastLink_ = net_.link();
     CString connection;
@@ -547,6 +584,36 @@ void MainWindow::Refresh() {
         lastBoardReplay_ = inReplay_;
         InvalidateRect(boardArea_, FALSE);
     }
+    if (finished) {
+        ShowGameResult();
+    }
+}
+
+void MainWindow::ShowGameResult() {
+    const Game& game = net_.game();
+    if (game.reason == Reason::Disconnect) {
+        resultTitle_ = L"连接中断";
+        resultDetail_ = L"对手已断开连接，本局结束。";
+    } else if (game.winner == Stone::Empty) {
+        resultTitle_ = L"本局和棋";
+        resultDetail_ = L"双方势均力敌，本局以和棋结束。";
+    } else {
+        resultTitle_ = game.winner == net_.me() ? L"你赢了！" : L"你输了";
+        const wchar_t* reason = L"";
+        switch (game.reason) {
+        case Reason::Five: reason = L"五子连珠"; break;
+        case Reason::Resign: reason = L"认输"; break;
+        case Reason::Timeout: reason = L"超时"; break;
+        default: break;
+        }
+        resultDetail_.Format(L"%s获胜 · %s", static_cast<LPCWSTR>(Side(game.winner)),
+            reason);
+    }
+    resultVisible_ = true;
+    resultUntil_ = GetTickCount64() + 6000;
+    MessageBeep(game.winner == net_.me() && game.winner != Stone::Empty
+        ? MB_ICONASTERISK : MB_ICONEXCLAMATION);
+    InvalidateRect(boardArea_, FALSE);
 }
 
 void MainWindow::AppendMessage(const CString& text) {
